@@ -1,5 +1,10 @@
 
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
+
 import { DatabaseService } from '../database/database.service';
 import { RowDataPacket, OkPacket } from 'mysql2';
 
@@ -10,31 +15,47 @@ export class ClaimsService {
   private pool = () => this.db.getPool();
 
   async createClaim(body: any) {
+    if (!body.found_id) {
+      throw new BadRequestException('Found item ID is required');
+    }
+
+    const [foundItem] = await this.pool().execute<RowDataPacket[]>(
+      'SELECT * FROM found_item WHERE found_id = ?',
+      [body.found_id],
+    );
+
+    if (foundItem.length === 0) {
+      throw new NotFoundException('Found item not found');
+    }
+
     const [result] = await this.pool().execute<OkPacket>(
-      'INSERT INTO claims (found_id, user_id, claim_date, claim_status) VALUES (?, ?, ?, ?)',
+      `INSERT INTO claims
+      (found_id, user_id, claim_date, claim_status)
+      VALUES (?, ?, ?, ?)`,
       [
         body.found_id,
         body.user_id,
-        body.claim_date,
-        body.claim_status || 'Pending',
+        body.claim_date || new Date().toISOString().slice(0, 10),
+        'Pending',
       ],
     );
 
-    return this.findById(result.insertId);
+    return this.findById(result.insertId, body.user_id);
   }
 
-  async getAll() {
+  async getAll(userId: number) {
     const [rows] = await this.pool().execute<RowDataPacket[]>(
-      'SELECT * FROM claims',
+      'SELECT * FROM claims WHERE user_id = ? ORDER BY claim_id DESC',
+      [userId],
     );
 
     return rows;
   }
 
-  async findById(id: number) {
+  async findById(id: number, userId: number) {
     const [rows] = await this.pool().execute<RowDataPacket[]>(
-      'SELECT * FROM claims WHERE claim_id = ?',
-      [id],
+      'SELECT * FROM claims WHERE claim_id = ? AND user_id = ?',
+      [id, userId],
     );
 
     if (rows.length === 0) {
@@ -44,18 +65,22 @@ export class ClaimsService {
     return rows[0];
   }
 
-  async updateClaim(id: number, body: any) {
+  async updateClaim(id: number, body: any, userId: number) {
+    const allowedStatuses = ['Pending', 'Approved', 'Rejected'];
+
+    if (
+      body.claim_status !== undefined &&
+      !allowedStatuses.includes(body.claim_status)
+    ) {
+      throw new BadRequestException('Invalid claim status');
+    }
+
     const fields: string[] = [];
     const values: any[] = [];
 
-    if (body.found_id !== undefined) {
-      fields.push('found_id = ?');
-      values.push(body.found_id);
-    }
-
-    if (body.user_id !== undefined) {
-      fields.push('user_id = ?');
-      values.push(body.user_id);
+    if (body.claim_status !== undefined) {
+      fields.push('claim_status = ?');
+      values.push(body.claim_status);
     }
 
     if (body.claim_date !== undefined) {
@@ -63,35 +88,38 @@ export class ClaimsService {
       values.push(body.claim_date);
     }
 
-    if (body.claim_status !== undefined) {
-      fields.push('claim_status = ?');
-      values.push(body.claim_status);
-    }
-
     if (fields.length === 0) {
-      return this.findById(id);
+      return this.findById(id, userId);
     }
 
-    values.push(id);
+    values.push(id, userId);
 
-    await this.pool().execute(
-      `UPDATE claims SET ${fields.join(', ')} WHERE claim_id = ?`,
+    const [result] = await this.pool().execute<OkPacket>(
+      `UPDATE claims
+      SET ${fields.join(', ')}
+      WHERE claim_id = ? AND user_id = ?`,
       values,
     );
 
-    return this.findById(id);
+    if (result.affectedRows === 0) {
+      return this.findById(id, userId);
+    }
+
+    return this.findById(id, userId);
   }
 
-  async deleteClaim(id: number) {
+  async deleteClaim(id: number, userId: number) {
     const [result] = await this.pool().execute<OkPacket>(
-      'DELETE FROM claims WHERE claim_id = ?',
-      [id],
+      'DELETE FROM claims WHERE claim_id = ? AND user_id = ?',
+      [id, userId],
     );
 
     if (result.affectedRows === 0) {
       throw new NotFoundException('Claim not found');
     }
 
-    return { message: 'Claim deleted successfully' };
+    return {
+      message: 'Claim deleted successfully',
+    };
   }
 }

@@ -1,5 +1,10 @@
 
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
+
 import { DatabaseService } from '../database/database.service';
 import { RowDataPacket, OkPacket } from 'mysql2';
 
@@ -10,8 +15,19 @@ export class FoundItemService {
   private pool = () => this.db.getPool();
 
   async createFoundItem(body: any) {
+    if (
+      !body.item_name ||
+      !body.description ||
+      !body.found_location ||
+      !body.found_date
+    ) {
+      throw new BadRequestException('Please complete all required fields');
+    }
+
     const [result] = await this.pool().execute<OkPacket>(
-      'INSERT INTO found_item (user_id, item_name, description, found_location, found_date, status) VALUES (?, ?, ?, ?, ?, ?)',
+      `INSERT INTO found_item
+      (user_id, item_name, description, found_location, found_date, status)
+      VALUES (?, ?, ?, ?, ?, ?)`,
       [
         body.user_id,
         body.item_name,
@@ -27,7 +43,7 @@ export class FoundItemService {
 
   async getAll() {
     const [rows] = await this.pool().execute<RowDataPacket[]>(
-      'SELECT * FROM found_item',
+      'SELECT * FROM found_item ORDER BY found_id DESC',
     );
 
     return rows;
@@ -46,64 +62,62 @@ export class FoundItemService {
     return rows[0];
   }
 
-  async updateFoundItem(id: number, body: any) {
+  async updateFoundItem(id: number, body: any, userId: number) {
+    const [existing] = await this.pool().execute<RowDataPacket[]>(
+      'SELECT * FROM found_item WHERE found_id = ? AND user_id = ?',
+      [id, userId],
+    );
+
+    if (existing.length === 0) {
+      throw new NotFoundException('Found item not found');
+    }
+
+    const allowedFields = [
+      'item_name',
+      'description',
+      'found_location',
+      'found_date',
+      'status',
+    ];
+
     const fields: string[] = [];
     const values: any[] = [];
 
-    if (body.user_id !== undefined) {
-      fields.push('user_id = ?');
-      values.push(body.user_id);
-    }
-
-    if (body.item_name !== undefined) {
-      fields.push('item_name = ?');
-      values.push(body.item_name);
-    }
-
-    if (body.description !== undefined) {
-      fields.push('description = ?');
-      values.push(body.description);
-    }
-
-    if (body.found_location !== undefined) {
-      fields.push('found_location = ?');
-      values.push(body.found_location);
-    }
-
-    if (body.found_date !== undefined) {
-      fields.push('found_date = ?');
-      values.push(body.found_date);
-    }
-
-    if (body.status !== undefined) {
-      fields.push('status = ?');
-      values.push(body.status);
+    for (const field of allowedFields) {
+      if (body[field] !== undefined) {
+        fields.push(`${field} = ?`);
+        values.push(body[field]);
+      }
     }
 
     if (fields.length === 0) {
-      return this.findById(id);
+      return existing[0];
     }
 
-    values.push(id);
+    values.push(id, userId);
 
     await this.pool().execute(
-      `UPDATE found_item SET ${fields.join(', ')} WHERE found_id = ?`,
+      `UPDATE found_item
+      SET ${fields.join(', ')}
+      WHERE found_id = ? AND user_id = ?`,
       values,
     );
 
     return this.findById(id);
   }
 
-  async deleteFoundItem(id: number) {
+  async deleteFoundItem(id: number, userId: number) {
     const [result] = await this.pool().execute<OkPacket>(
-      'DELETE FROM found_item WHERE found_id = ?',
-      [id],
+      'DELETE FROM found_item WHERE found_id = ? AND user_id = ?',
+      [id, userId],
     );
 
     if (result.affectedRows === 0) {
       throw new NotFoundException('Found item not found');
     }
 
-    return { message: 'Found item deleted successfully' };
+    return {
+      message: 'Found item deleted successfully',
+    };
   }
 }

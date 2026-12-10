@@ -15,22 +15,28 @@ export class AuthService {
   async validateUser(username: string, pass: string) {
     const user = await this.usersService.findByUsername(username);
 
-    if (!user) return null;
+    if (!user) {
+      return null;
+    }
 
     const valid = await bcrypt.compare(pass, user.password);
 
-    if (valid) {
-      return {
-        user_id: user.user_id,
-        username: user.username,
-        role: user.role,
-      };
+    if (!valid) {
+      return null;
     }
 
-    return null;
+    return {
+      user_id: user.user_id,
+      username: user.username,
+      role: user.role,
+    };
   }
 
-  async login(user: { user_id: number; username: string; role: string }) {
+  async login(user: {
+    user_id: number;
+    username: string;
+    role: string;
+  }) {
     const payload = {
       sub: user.user_id,
       username: user.username,
@@ -41,38 +47,42 @@ export class AuthService {
 
     const refreshToken = jwt.sign(
       payload,
-      process.env.JWT_REFRESH_TOKEN_SECRET || 'refresh_secret',
+      process.env.JWT_REFRESH_TOKEN_SECRET!,
       {
         expiresIn: process.env.REFRESH_TOKEN_EXPIRES_IN || '7d',
       } as jwt.SignOptions,
     );
 
-    await this.usersService.setRefreshToken(user.user_id, refreshToken);
+    await this.usersService.setRefreshToken(
+      user.user_id,
+      refreshToken,
+    );
 
-    return { accessToken, refreshToken };
+    return {
+      accessToken,
+      refreshToken,
+    };
   }
 
   async logout(userId: number) {
     await this.usersService.setRefreshToken(userId, null);
-    return { ok: true };
+
+    return {
+      message: 'Logged out successfully',
+    };
   }
 
   async refreshTokens(refreshToken: string) {
     try {
       const decoded: any = jwt.verify(
         refreshToken,
-        process.env.JWT_REFRESH_TOKEN_SECRET || 'refresh_secret',
+        process.env.JWT_REFRESH_TOKEN_SECRET!,
       );
 
-      const user = await this.usersService.findById(decoded.sub);
+      const found =
+        await this.usersService.findByRefreshToken(refreshToken);
 
-      if (!user) {
-        throw new UnauthorizedException('Invalid refresh token');
-      }
-
-      const found = await this.usersService.findByRefreshToken(refreshToken);
-
-      if (!found) {
+      if (!found || found.user_id !== decoded.sub) {
         throw new UnauthorizedException('Invalid refresh token');
       }
 
@@ -84,18 +94,24 @@ export class AuthService {
 
       const accessToken = this.jwtService.sign(payload);
 
-      const newRefresh = jwt.sign(
+      const newRefreshToken = jwt.sign(
         payload,
-        process.env.JWT_REFRESH_TOKEN_SECRET || 'refresh_secret',
+        process.env.JWT_REFRESH_TOKEN_SECRET!,
         {
           expiresIn: process.env.REFRESH_TOKEN_EXPIRES_IN || '7d',
         } as jwt.SignOptions,
       );
 
-      await this.usersService.setRefreshToken(found.user_id, newRefresh);
+      await this.usersService.setRefreshToken(
+        found.user_id,
+        newRefreshToken,
+      );
 
-      return { accessToken, refreshToken: newRefresh };
-    } catch (err) {
+      return {
+        accessToken,
+        refreshToken: newRefreshToken,
+      };
+    } catch {
       throw new UnauthorizedException('Could not refresh tokens');
     }
   }

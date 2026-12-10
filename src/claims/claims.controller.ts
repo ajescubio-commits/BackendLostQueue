@@ -1,43 +1,60 @@
 
-import { Controller, Get, Post, Put, Delete, Body, Param, UseGuards } from '@nestjs/common';
+import {
+  Controller,
+  Get,
+  Post,
+  Put,
+  Delete,
+  Body,
+  Param,
+  UseGuards,
+  Req,
+} from '@nestjs/common';
+
 import { ClaimsService } from './claims.service';
 import { JwtAuthGuard } from '../auth/jwt-auth.guard';
 
 @Controller('claims')
+@UseGuards(JwtAuthGuard)
 export class ClaimsController {
   constructor(private claimsService: ClaimsService) {}
 
-  // Get all claims
-  @UseGuards(JwtAuthGuard)
   @Get()
-  async getAll() {
-    return this.claimsService.getAll();
+  async getAll(@Req() req: any) {
+    return this.claimsService.getAll(req.user.userId);
   }
 
-  // Get claim by ID
-  @UseGuards(JwtAuthGuard)
   @Get(':id')
-  async getOne(@Param('id') id: string) {
-    return this.claimsService.findById(+id);
+  async getOne(@Param('id') id: string, @Req() req: any) {
+    return this.claimsService.findById(+id, req.user.userId);
   }
 
-  // Add new claim
   @Post()
-  async create(@Body() body: any) {
-    return this.claimsService.createClaim(body);
+  async create(@Body() body: any, @Req() req: any) {
+    return this.claimsService.createClaim({
+      ...body,
+      user_id: req.user.userId,
+    });
   }
 
-  // Update claim
-  @UseGuards(JwtAuthGuard)
   @Put(':id')
-  async update(@Param('id') id: string, @Body() body: any) {
-    return this.claimsService.updateClaim(+id, body);
+  async update(
+    @Param('id') id: string,
+    @Body() body: any,
+    @Req() req: any,
+  ) {
+    return this.claimsService.updateClaim(
+      +id,
+      body,
+      req.user.userId,
+    );
   }
 
-  // Delete claim
-  @UseGuards(JwtAuthGuard)
   @Delete(':id')
-  async remove(@Param('id') id: string) {
-    return this.claimsService.deleteClaim(+id);
+  async remove(@Param('id') id: string, @Req() req: any) {
+    return this.claimsService.deleteClaim(
+      +id,
+      req.user.userId,
+    );
   }
 }

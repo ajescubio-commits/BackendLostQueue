@@ -1,19 +1,18 @@
-import 'reflect-metadata';
+
+import 'dotenv/config';
 import { NestFactory } from '@nestjs/core';
 import { AppModule } from './app.module';
-import * as dotenv from 'dotenv';
 
-async function bootstrap(){
-    dotenv.config();
-    const app = await NestFactory.create(AppModule);
-    const port = Number(process.env.PORT);
-    app.enableCors();
-    
-    app.getHttpAdapter().get('/', (req, res) => res.send({ Message: 'Server Running Successfully! Created By: Escubio'}));
+async function bootstrap() {
+  const app = await NestFactory.create(AppModule);
 
-    await app.listen(port, '0.0.0.0');
-    console.log(`Server listening on http://localhost:${port}`);
+  app.enableCors();
 
+  const port = process.env.PORT || 3000;
+
+  await app.listen(port, '0.0.0.0');
+
+  console.log(`Server listening on http://localhost:${port}`);
 }
 
 bootstrap();

@@ -1,5 +1,10 @@
 
-import { Injectable, NotFoundException } from '@nestjs/common';
+import {
+  Injectable,
+  NotFoundException,
+  BadRequestException,
+} from '@nestjs/common';
+
 import { DatabaseService } from '../database/database.service';
 import { RowDataPacket, OkPacket } from 'mysql2';
 
@@ -10,8 +15,19 @@ export class LostItemService {
   private pool = () => this.db.getPool();
 
   async createLostItem(body: any) {
+    if (
+      !body.item_name ||
+      !body.description ||
+      !body.lost_location ||
+      !body.lost_date
+    ) {
+      throw new BadRequestException('Please complete all required fields');
+    }
+
     const [result] = await this.pool().execute<OkPacket>(
-      'INSERT INTO lost_item (user_id, item_name, description, lost_location, lost_date, status) VALUES (?, ?, ?, ?, ?, ?)',
+      `INSERT INTO lost_item
+      (user_id, item_name, description, lost_location, lost_date, status)
+      VALUES (?, ?, ?, ?, ?, ?)`,
       [
         body.user_id,
         body.item_name,
@@ -27,7 +43,8 @@ export class LostItemService {
 
   async getAll() {
     const [rows] = await this.pool().execute<RowDataPacket[]>(
-      'SELECT * FROM lost_item',
+      `SELECT * FROM lost_item
+      ORDER BY lost_id DESC`,
     );
 
     return rows;
@@ -46,64 +63,91 @@ export class LostItemService {
     return rows[0];
   }
 
-  async updateLostItem(id: number, body: any) {
-    const fields: string[] = [];
+  async updateLostItem(id: number, body: any, userId: number) {
+    const [existing] = await this.pool().execute<RowDataPacket[]>(
+      'SELECT * FROM lost_item WHERE lost_id = ? AND user_id = ?',
+      [id, userId],
+    );
+
+    if (existing.length === 0) {
+      throw new NotFoundException('Lost item not found');
+    }
+
+    const allowedFields = [
+      'item_name',
+      'description',
+      'lost_location',
+      'lost_date',
+      'status',
+    ];
+
+    const updates: string[] = [];
     const values: any[] = [];
 
-    if (body.user_id !== undefined) {
-      fields.push('user_id = ?');
-      values.push(body.user_id);
+    for (const field of allowedFields) {
+      if (body[field] !== undefined) {
+        updates.push(`${field} = ?`);
+        values.push(body[field]);
+      }
     }
 
-    if (body.item_name !== undefined) {
-      fields.push('item_name = ?');
-      values.push(body.item_name);
+    if (updates.length === 0) {
+      return existing[0];
     }
 
-    if (body.description !== undefined) {
-      fields.push('description = ?');
-      values.push(body.description);
-    }
-
-    if (body.lost_location !== undefined) {
-      fields.push('lost_location = ?');
-      values.push(body.lost_location);
-    }
-
-    if (body.lost_date !== undefined) {
-      fields.push('lost_date = ?');
-      values.push(body.lost_date);
-    }
-
-    if (body.status !== undefined) {
-      fields.push('status = ?');
-      values.push(body.status);
-    }
-
-    if (fields.length === 0) {
-      return this.findById(id);
-    }
-
-    values.push(id);
+    values.push(id, userId);
 
     await this.pool().execute(
-      `UPDATE lost_item SET ${fields.join(', ')} WHERE lost_id = ?`,
+      `UPDATE lost_item
+      SET ${updates.join(', ')}
+      WHERE lost_id = ? AND user_id = ?`,
       values,
     );
 
     return this.findById(id);
   }
 
-  async deleteLostItem(id: number) {
-    const [result] = await this.pool().execute<OkPacket>(
-      'DELETE FROM lost_item WHERE lost_id = ?',
+  
+async deleteLostItem(id: number, userId: number) {
+  const pool = this.pool();
+  const connection = await pool.getConnection();
+
+  try {
+    await connection.beginTransaction();
+
+    const [existing] = await connection.execute<RowDataPacket[]>(
+      'SELECT lost_id FROM lost_item WHERE lost_id = ? AND user_id = ?',
+      [id, userId],
+    );
+
+    if (existing.length === 0) {
+      throw new NotFoundException('Lost item not found');
+    }
+
+    await connection.execute(
+      'DELETE FROM lost_item_responses WHERE lost_id = ?',
       [id],
+    );
+
+    const [result] = await connection.execute<OkPacket>(
+      'DELETE FROM lost_item WHERE lost_id = ? AND user_id = ?',
+      [id, userId],
     );
 
     if (result.affectedRows === 0) {
       throw new NotFoundException('Lost item not found');
     }
 
-    return { message: 'Lost item deleted successfully' };
+    await connection.commit();
+
+    return {
+      message: 'Lost item and its responses deleted successfully',
+    };
+  } catch (error) {
+    await connection.rollback();
+    throw error;
+  } finally {
+    connection.release();
   }
+ }
 }
